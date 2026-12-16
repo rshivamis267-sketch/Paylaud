@@ -25,7 +25,7 @@ class PayLoudService : NotificationListenerService(), TextToSpeech.OnInitListene
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
-    private var lastAmount = ""
+    private var lastKey = ""
     private var lastTime = 0L
 
     private val testReceiver = object : BroadcastReceiver() {
@@ -34,14 +34,16 @@ class PayLoudService : NotificationListenerService(), TextToSpeech.OnInitListene
                 val now = Date()
                 val testRecord = PaymentRecord(
                     id = System.currentTimeMillis(),
+                    type = "CREDIT",
                     amount = 100.0,
                     formattedAmount = "100",
-                    sender = "Shiva Mishra",
+                    partyName = "Shiva Mishra",
                     appName = "PayLoud Test",
                     timeText = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now),
-                    dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now)
+                    dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now),
+                    monthKey = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(now)
                 )
-                announceAndSave(testRecord, saveToHistory = false)
+                handleRecord(testRecord, saveToHistory = false)
             }
         }
     }
@@ -80,24 +82,26 @@ class PayLoudService : NotificationListenerService(), TextToSpeech.OnInitListene
 
         val record = PaymentParser.parse(pkg, title, bigText) ?: return
 
-        // Anti-Double Alert: 20 सेकंड में एक ही अमाउंट दोबारा न बोले (GPay + Bank SMS क्लैश रोकता है)
+        // 20 second duplicate filter (UPI App + Bank SMS clash rokne ke liye)
+        val currentKey = "${record.type}_${record.formattedAmount}"
         val now = System.currentTimeMillis()
-        if (record.formattedAmount == lastAmount && (now - lastTime) < 20_000L) {
+        if (currentKey == lastKey && (now - lastTime) < 20_000L) {
             return
         }
-        lastAmount = record.formattedAmount
+        lastKey = currentKey
         lastTime = now
 
-        announceAndSave(record, saveToHistory = true)
+        handleRecord(record, saveToHistory = true)
     }
 
-    private fun announceAndSave(record: PaymentRecord, saveToHistory: Boolean) {
+    private fun handleRecord(record: PaymentRecord, saveToHistory: Boolean) {
         if (saveToHistory) {
             PaymentStore.addRecord(this, record)
             sendBroadcast(Intent(ACTION_HISTORY_UPDATED).setPackage(packageName))
         }
 
-        if (!isTtsReady) return
+        // Voice sirf paisa aane (CREDIT) par bolega, kharch (DEBIT) par nahi
+        if (record.type != "CREDIT" || !isTtsReady) return
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PayLoud::VoiceLock")
@@ -113,8 +117,8 @@ class PayLoudService : NotificationListenerService(), TextToSpeech.OnInitListene
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
         }
 
-        val speechText = if (record.sender.isNotEmpty()) {
-            "${record.appName} पर ${record.sender} से ${record.formattedAmount} रुपये प्राप्त हुए।"
+        val speechText = if (record.partyName.isNotEmpty()) {
+            "${record.appName} पर ${record.partyName} से ${record.formattedAmount} रुपये प्राप्त हुए।"
         } else {
             "${record.appName} पर ${record.formattedAmount} रुपये प्राप्त हुए।"
         }
