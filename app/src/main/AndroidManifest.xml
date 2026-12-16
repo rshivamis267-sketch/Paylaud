@@ -5,8 +5,9 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <application
+   <application
         android:allowBackup="true"
+        android:icon="@drawable/ic_launcher"
         android:label="PayLoud"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
