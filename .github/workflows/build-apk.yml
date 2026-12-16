@@ -22,11 +22,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Release APK
+        run: gradle assembleRelease
 
-      - name: Upload PayLoud APK
+      - name: Sign Release APK
+        run: |
+          keytool -genkey -v -keystore payloud.jks -keyalg RSA -keysize 2048 -validity 10000 -alias payloud -storepass payloud123 -keypass payloud123 -dname "CN=Shiva, OU=Dev, O=PayLoud, L=UP, S=UP, C=IN"
+          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks payloud.jks --ks-pass pass:payloud123 --key-pass pass:payloud123 --out app/build/outputs/apk/release/PayLoud-Signed.apk app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Upload PayLoud Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: PayLoud-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PayLoud-Signed-APK
+          path: app/build/outputs/apk/release/PayLoud-Signed.apk
