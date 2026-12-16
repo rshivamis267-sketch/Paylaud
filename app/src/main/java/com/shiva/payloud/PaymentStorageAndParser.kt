@@ -9,10 +9,9 @@ import java.util.Locale
 
 data class PaymentRecord(
     val id: Long,
-    val type: String, // "CREDIT" (Aaya) ya "DEBIT" (Gaya)
     val amount: Double,
     val formattedAmount: String,
-    val partyName: String,
+    val sender: String,
     val appName: String,
     val timeText: String,
     val dateKey: String,   // yyyy-MM-dd
@@ -34,18 +33,14 @@ object PaymentParser {
         "com.samsung.android.messaging" to "Bank SMS"
     )
 
-    private val HARD_IGNORE_KEYWORDS = listOf(
-        "failed", "declined", "request", "requested", "otp",
-        "due", "autopay", "mandate", "will be debited", "insufficient", "unsuccessful"
-    )
-
     private val CREDIT_KEYWORDS = listOf(
-        "paid you", "received", "credited", "sent you", "deposited", "refund", "प्राप्त हुए", "भेजे हैं"
+        "paid you", "received", "credited", "sent you", "deposited", "प्राप्त हुए", "भेजे हैं"
     )
 
-    private val DEBIT_KEYWORDS = listOf(
+    private val IGNORE_KEYWORDS = listOf(
         "paid to", "debited", "sent to", "spent", "withdrawn", "transferred to",
-        "paid ₹", "paid rs", "paid inr", "कट गए", "भेजे गए"
+        "paid ₹", "paid rs", "paid inr", "failed", "declined", "request",
+        "requested", "otp", "due", "autopay", "mandate", "will be debited"
     )
 
     fun parse(packageName: String, title: String, text: String): PaymentRecord? {
@@ -53,13 +48,8 @@ object PaymentParser {
         val fullContent = "$title $text".trim()
         val lower = fullContent.lowercase()
 
-        if (HARD_IGNORE_KEYWORDS.any { lower.contains(it) }) return null
-
-        val type = when {
-            CREDIT_KEYWORDS.any { lower.contains(it) } -> "CREDIT"
-            DEBIT_KEYWORDS.any { lower.contains(it) } -> "DEBIT"
-            else -> return null
-        }
+        if (IGNORE_KEYWORDS.any { lower.contains(it) }) return null
+        if (CREDIT_KEYWORDS.none { lower.contains(it) }) return null
 
         val amountRegex = Regex("""(?:₹|rs\.?|inr)\s*([0-9,]+(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE)
         val match = amountRegex.find(fullContent) ?: return null
@@ -73,19 +63,14 @@ object PaymentParser {
             String.format(Locale.US, "%.2f", amountVal)
         }
 
-        val party = if (type == "CREDIT") {
-            extractSender(title, text)
-        } else {
-            extractReceiver(title, text)
-        }
-
+        val sender = extractSender(title, text)
         val now = Date()
+
         return PaymentRecord(
             id = System.currentTimeMillis(),
-            type = type,
             amount = amountVal,
             formattedAmount = cleanAmount,
-            partyName = party,
+            sender = sender,
             appName = appName,
             timeText = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now),
             dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(now),
@@ -104,18 +89,6 @@ object PaymentParser {
 
         val p3 = Regex("""(?:UPI|IMPS|NEFT)[/\-]([A-Za-z\s]{2,30})""", RegexOption.IGNORE_CASE)
         p3.find(text)?.let { return cleanName(it.groupValues[1]) }
-
-        return ""
-    }
-
-    private fun extractReceiver(title: String, text: String): String {
-        val p1 = Regex("""(?:paid|sent|transferred)\s+(?:₹|rs\.?|inr)?\s*[0-9,.]+\s+to\s+([A-Za-z\s.&]{2,35}?)(?:\s+on|\s+via|\s+using|\.|$)""", RegexOption.IGNORE_CASE)
-        p1.find(title)?.let { return cleanName(it.groupValues[1]) }
-        p1.find(text)?.let { return cleanName(it.groupValues[1]) }
-
-        val p2 = Regex("""to\s+([A-Za-z\s.&]{2,35}?)(?:\s+on|\s+via|\s+ref|\.|$)""", RegexOption.IGNORE_CASE)
-        p2.find(title)?.let { return cleanName(it.groupValues[1]) }
-        p2.find(text)?.let { return cleanName(it.groupValues[1]) }
 
         return ""
     }
@@ -156,16 +129,15 @@ object PaymentStore {
     fun addRecord(context: Context, record: PaymentRecord) {
         val list = getRecords(context).toMutableList()
         list.add(0, record)
-        val trimmed = list.take(2000) // Poore mahine aur kai mahino ka record safe rahega
+        val trimmed = list.take(2000)
 
         val array = JSONArray()
         trimmed.forEach { item ->
             val obj = JSONObject().apply {
                 put("id", item.id)
-                put("type", item.type)
                 put("amount", item.amount)
                 put("formattedAmount", item.formattedAmount)
-                put("partyName", item.partyName)
+                put("sender", item.sender)
                 put("appName", item.appName)
                 put("timeText", item.timeText)
                 put("dateKey", item.dateKey)
@@ -184,14 +156,16 @@ object PaymentStore {
         val result = mutableListOf<PaymentRecord>()
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
+            // Purane debit records agar save hon to unhe skip karein
+            if (obj.optString("type", "CREDIT") != "CREDIT") continue
+
             val dKey = obj.getString("dateKey")
             result.add(
                 PaymentRecord(
                     id = obj.getLong("id"),
-                    type = obj.optString("type", "CREDIT"),
                     amount = obj.getDouble("amount"),
                     formattedAmount = obj.getString("formattedAmount"),
-                    partyName = obj.optString("partyName", obj.optString("sender", "")),
+                    sender = obj.optString("sender", obj.optString("partyName", "")),
                     appName = obj.getString("appName"),
                     timeText = obj.getString("timeText"),
                     dateKey = dKey,
